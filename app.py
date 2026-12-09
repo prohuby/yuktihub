@@ -1,4 +1,4 @@
-import os, time, threading, logging
+import os, re, time, threading, logging, secrets
 from datetime import datetime, timezone
 from flask import Flask, jsonify, render_template, request, session, redirect
 import requests
@@ -6,14 +6,39 @@ from dotenv import load_dotenv
 
 load_dotenv()
 app = Flask(__name__)
-app.secret_key = os.getenv("FLASK_SECRET", "CHANGE_THIS_LONG_RANDOM_SECRET")
-PIN = os.getenv("DASHBOARD_PIN", "")
+PLACEHOLDERS = {"", "CHANGE_THIS_LONG_RANDOM_SECRET", "CHANGE_TO_A_LONG_RANDOM_SECRET", "CHANGE_TO_YOUR_6_DIGIT_PIN"}
+SECRET = os.getenv("FLASK_SECRET", "").strip()
+PIN = os.getenv("DASHBOARD_PIN", "").strip()
+
+def config_errors():
+    errs = []
+    if SECRET in PLACEHOLDERS or len(SECRET) < 24:
+        errs.append("FLASK_SECRET must be set to a random secret of at least 24 characters.")
+    if not re.fullmatch(r"\d{6}", PIN):
+        errs.append("DASHBOARD_PIN must be set to exactly 6 digits.")
+    return errs
+
+_errs = config_errors()
+if _errs:
+    msg = "Invalid configuration: " + " ".join(_errs)
+    if os.getenv("ALLOW_INSECURE_DEV", "").lower() == "true":
+        logging.warning("%s (continuing because ALLOW_INSECURE_DEV=true)", msg)
+        SECRET = SECRET or secrets.token_hex(32)
+    else:
+        raise RuntimeError(msg)
+app.secret_key = SECRET
+app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
+                  SESSION_COOKIE_SECURE=os.getenv("SESSION_COOKIE_SECURE", "true").lower() == "true")
 SYMBOL = os.getenv("BINANCE_SYMBOL", "BTCUSDT").upper()
-BASE = "https://fapi.binance.com"
+BASE = os.getenv("BINANCE_BASE", "https://fapi.binance.com")
 TG_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
 TG_CHAT = os.getenv("TELEGRAM_CHAT_ID", "")
-ALERT_INTERVAL = max(30, int(os.getenv("ALERT_INTERVAL_SECONDS", "60")))
+try:
+    ALERT_INTERVAL = max(30, int(os.getenv("ALERT_INTERVAL_SECONDS", "60")))
+except ValueError:
+    ALERT_INTERVAL = 60
 _last_alert_key = None
+_alert_lock = threading.Lock()
 log = logging.getLogger(__name__)
 
 def fetch_klines(interval, limit=500):
@@ -93,7 +118,7 @@ def analyze(rows):
     return {"price":round(close,2),"bias":bias,"bos":bos,"choch":choch,"swing_high":round(sh,2),
             "swing_low":round(sl,2),"bsl":round(bsl,2),"ssl":round(ssl,2),"sweep":sweep,
             "fvgs":fvgs[-6:],"order_block":ob,"midpoint":round(midpoint,2),"dealing":dealing,
-            "ote":ote,"candles":rows[-250:],"updated_at":datetime.now(timezone.utc).isoformat()}
+            "ote":ote,"candles":rows[-250:],"last_time":last["time"],"updated_at":datetime.now(timezone.utc).isoformat()}
 
 def make_signal(a1h,a15,a5):
     # Require 1H directional context, 15M structure confirmation and 5M sweep + displacement/structure.
@@ -134,24 +159,44 @@ def telegram_send(message):
     r.raise_for_status()
     return True,"Telegram message sent."
 
-def alert_loop():
+def alert_key(d):
+    # Same setup on the same closed 5m candle = same key, so it alerts once.
+    s = d["signal"]
+    return "|".join(str(x) for x in (s["signal"], d["timeframes"]["5m"]["candles"][-1]["time"], s.get("entry"), s.get("stop_loss")))
+
+def check_and_alert(d=None):
+    """Send one Telegram alert per distinct BUY/SELL setup. Returns True if sent."""
     global _last_alert_key
+    d = d or snapshot(); s = d["signal"]
+    if s["signal"] not in ("BUY", "SELL"):
+        return False
+    key = alert_key(d)
+    with _alert_lock:
+        if key == _last_alert_key:
+            return False
+        ok, _ = telegram_send(alert_text(d))
+        if ok:
+            _last_alert_key = key
+        return ok
+
+def alert_text(d):
+    s = d["signal"]
+    return (f'BTC SMC ICT {s["signal"]} ALERT\n{SYMBOL}\nEntry: {s.get("entry_low")} - {s.get("entry_high")}\n'
+            f'SL: {s.get("stop_loss")}\nTP1: {s.get("target_1")}\nTP2: {s.get("target_2")}\n{s["reason"]}\n'
+            'Educational alert; verify before trading.')
+
+def alert_loop():
     while True:
-        try:
-            d=snapshot(); s=d["signal"]
-            key=f'{s["signal"]}|{d["timeframes"]["5m"]["updated_at"]}'
-            if s["signal"] in ("BUY","SELL") and key!=_last_alert_key:
-                telegram_send(f'BTC SMC ICT {s["signal"]} ALERT\\n{SYMBOL}\\nEntry: {s.get("entry_low")} - {s.get("entry_high")}\\nSL: {s.get("stop_loss")}\\nTP1: {s.get("target_1")}\\nTP2: {s.get("target_2")}\\n{s["reason"]}\\nEducational alert; verify before trading.')
-                _last_alert_key=key
-        except Exception as e: log.warning("Alert polling: %s",e)
+        try: check_and_alert()
+        except Exception as e: log.warning("Alert polling: %s", e)
         time.sleep(ALERT_INTERVAL)
 
 @app.route("/login",methods=["GET","POST"])
 def login():
     if request.method=="POST":
-        if PIN and request.form.get("pin")==PIN:
+        if secrets.compare_digest(request.form.get("pin","").encode(), PIN.encode()):
             session["ok"]=True; return redirect("/")
-        return render_template("login.html",error="Incorrect PIN or PIN not configured.")
+        return render_template("login.html",error="Incorrect PIN.")
     return render_template("login.html",error=None)
 
 @app.route("/logout")
@@ -174,7 +219,9 @@ def test_telegram():
     try:
         ok,msg=telegram_send("BTC SMC ICT Analyzer: Telegram test successful.")
         return jsonify({"ok":ok,"message":msg}),(200 if ok else 400)
-    except Exception as e: return jsonify({"ok":False,"message":str(e)}),502
+    except Exception as e:
+        log.warning("Telegram test failed: %s", type(e).__name__)  # never log the URL (contains the bot token)
+        return jsonify({"ok":False,"message":"Telegram request failed."}),502
 
 if TG_TOKEN and TG_CHAT and os.getenv("ENABLE_TELEGRAM_POLLER","true").lower()=="true":
     threading.Thread(target=alert_loop,daemon=True,name="telegram-alert-poller").start()

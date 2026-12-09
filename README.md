@@ -11,7 +11,7 @@ Read-only BTCUSDT market analysis using Binance USD-M Futures public klines (no 
 - Six-digit PIN gate and optional Telegram alerts
 
 ## Railway variables
-Set `DASHBOARD_PIN` to your own six digits and `FLASK_SECRET` to a long random secret. For Telegram, set `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`. Never commit `.env` or expose Telegram token.
+`DASHBOARD_PIN` (exactly six digits) and `FLASK_SECRET` (random, 24+ characters) are required: the app refuses to start without them. Set `ALLOW_INSECURE_DEV=true` and `SESSION_COOKIE_SECURE=false` only for local development. For Telegram, set `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`. Never commit `.env` or expose Telegram token.
 
 ## Deploy
 Upload all files to a GitHub repository, connect it to Railway, and deploy. Railway detects `requirements.txt` and `railway.json`.
