@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Login · BTC SMC Analyzer</title>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0b0e14;color:#e6e8ee;font:15px system-ui,sans-serif}
+form{width:min(340px,90vw);background:#141923;border:1px solid #232b3b;border-radius:12px;padding:28px}
+h1{font-size:18px;margin:0 0 6px}p{margin:0 0 18px;color:#8b93a7;font-size:13px}
+input{width:100%;padding:12px;font-size:22px;letter-spacing:.5em;text-align:center;background:#0b0e14;color:#fff;border:1px solid #2c364a;border-radius:8px}
+input:focus{outline:2px solid #3b82f6;border-color:transparent}
+button{width:100%;margin-top:14px;padding:12px;border:0;border-radius:8px;background:#3b82f6;color:#fff;font-size:15px;cursor:pointer}
+.err{margin-top:12px;color:#f87171;font-size:13px;text-align:center}
+</style></head><body>
+<form method="post" action="/login" autocomplete="off">
+<h1>BTC SMC + ICT Analyzer</h1><p>Enter your 6-digit PIN</p>
+<input name="pin" type="password" inputmode="numeric" pattern="\d{6}" maxlength="6" autofocus required aria-label="PIN">
+<button type="submit">Unlock</button>
+{% if error %}<div class="err" role="alert">{{ error }}</div>{% endif %}
+</form></body></html>

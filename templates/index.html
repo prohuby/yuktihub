@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{ symbol }} · SMC + ICT Analyzer</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0b0e14;color:#e6e8ee;font:14px system-ui,sans-serif}
+header{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:10px 16px;border-bottom:1px solid #232b3b;background:#0f131b}
+header h1{font-size:16px;margin:0}.sp{flex:1}
+.tabs button,.btn{background:#1a2130;color:#cfd6e6;border:1px solid #2c364a;border-radius:6px;padding:6px 12px;cursor:pointer;font-size:13px}
+.tabs button.on{background:#3b82f6;border-color:#3b82f6;color:#fff}
+main{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:12px;padding:12px}
+@media(max-width:900px){main{grid-template-columns:1fr}}
+.card{background:#141923;border:1px solid #232b3b;border-radius:10px;padding:14px}
+#wrap{position:relative;height:540px}#chart{position:absolute;inset:0}
+#ov{position:absolute;inset:0;pointer-events:none;z-index:2}
+.legend{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:10px;font-size:12px;color:#9aa3b8}
+.legend label{cursor:pointer;display:flex;align-items:center;gap:5px}
+.sw{width:10px;height:10px;border-radius:2px;display:inline-block}
+#sig{font-size:30px;font-weight:700;letter-spacing:.04em}
+.BUY{color:#22c55e}.SELL{color:#ef4444}.WAIT{color:#eab308}
+.row{display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid #1d2432;font-size:13px}
+.row span:first-child{color:#8b93a7}.row:last-child{border:0}
+h2{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:#8b93a7;margin:0 0 8px}
+#err{color:#f87171;padding:8px 16px;display:none}
+.note{font-size:12px;color:#8b93a7;margin-top:10px;line-height:1.5}
+.stack>*+*{margin-top:12px}
+</style></head><body>
+<header>
+<h1>{{ symbol }} · SMC + ICT</h1>
+<div class="tabs" id="tabs"><button data-tf="5m" class="on">5m</button><button data-tf="15m">15m</button><button data-tf="1h">1h</button></div>
+<span id="price" style="font-weight:600"></span><span class="sp"></span>
+<span id="upd" style="color:#8b93a7;font-size:12px"></span>
+<button class="btn" id="tg">Test Telegram</button><button class="btn" id="refresh">Refresh</button><a class="btn" href="/logout" style="text-decoration:none">Logout</a>
+</header>
+<div id="err"></div>
+<main>
+<section class="card"><div id="wrap"><div id="chart"></div><canvas id="ov"></canvas></div>
+<div class="legend" id="legend"></div></section>
+<aside class="stack">
+<div class="card"><h2>Signal (1H + 15M + 5M)</h2><div id="sig" class="WAIT">…</div><div id="sigbody"></div></div>
+<div class="card"><h2 id="ttl">Structure</h2><div id="info"></div></div>
+<div class="card note">Rule-based approximation of SMC/ICT concepts on closed candles only. Not financial advice; no orders are placed.</div>
+</aside></main>
+<script src="/static/lightweight-charts.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const LAYERS={fvg:["FVG","#38bdf8"],ob:["Order Block","#a78bfa"],pd:["Premium / Discount","#f59e0b"],ote:["OTE","#22c55e"],liq:["BSL / SSL","#f472b6"],struct:["BOS / CHoCH / Sweep","#e5e7eb"]};
+const on={};let data=null,tf="5m",lines=[];
+$("legend").innerHTML=Object.entries(LAYERS).map(([k,[n,c]])=>{on[k]=true;return `<label><input type="checkbox" data-k="${k}" checked><span class="sw" style="background:${c}"></span>${n}</label>`}).join("");
+$("legend").onchange=e=>{on[e.target.dataset.k]=e.target.checked;render()};
+
+const chart=LightweightCharts.createChart($("chart"),{layout:{background:{color:"#141923"},textColor:"#9aa3b8"},
+ grid:{vertLines:{color:"#1b2231"},horzLines:{color:"#1b2231"}},timeScale:{timeVisible:true,secondsVisible:false,rightOffset:8},
+ rightPriceScale:{borderColor:"#232b3b"},crosshair:{mode:0}});
+const series=chart.addCandlestickSeries({upColor:"#22c55e",downColor:"#ef4444",wickUpColor:"#22c55e",wickDownColor:"#ef4444",borderVisible:false});
+const cv=$("ov"),ctx=cv.getContext("2d");
+function fit(){const w=$("wrap");chart.resize(w.clientWidth,w.clientHeight);const r=devicePixelRatio||1;cv.width=w.clientWidth*r;cv.height=w.clientHeight*r;cv.style.width=w.clientWidth+"px";cv.style.height=w.clientHeight+"px";ctx.setTransform(r,0,0,r,0,0);draw()}
+addEventListener("resize",fit);
+chart.timeScale().subscribeVisibleTimeRangeChange(draw);
+
+function box(t1,p1,p2,color,label,alpha=.14){
+ const y1=series.priceToCoordinate(p1),y2=series.priceToCoordinate(p2);if(y1==null||y2==null)return;
+ let x1=t1!=null?chart.timeScale().timeToCoordinate(t1):0;if(x1==null)x1=0;
+ const W=cv.clientWidth-60,top=Math.min(y1,y2),h=Math.max(Math.abs(y1-y2),1);
+ ctx.fillStyle=color+Math.round(alpha*255).toString(16).padStart(2,"0");ctx.fillRect(Math.max(0,x1),top,W-Math.max(0,x1),h);
+ ctx.strokeStyle=color+"aa";ctx.lineWidth=1;ctx.strokeRect(Math.max(0,x1)+.5,top+.5,W-Math.max(0,x1),h);
+ if(label){ctx.fillStyle=color;ctx.font="11px system-ui";ctx.fillText(label,Math.max(4,x1)+4,top+11)}}
+function draw(){
+ ctx.clearRect(0,0,cv.clientWidth,cv.clientHeight);if(!data)return;const a=data.timeframes[tf];
+ if(on.pd){box(null,a.swing_high,a.midpoint,"#ef4444","Premium",.06);box(null,a.midpoint,a.swing_low,"#22c55e","Discount",.06)}
+ if(on.ote){box(null,a.ote.bullish_low,a.ote.bullish_high,"#22c55e","OTE (long)",.12);box(null,a.ote.bearish_low,a.ote.bearish_high,"#ef4444","OTE (short)",.12)}
+ if(on.fvg)a.fvgs.forEach(f=>box(f.time,f.low,f.high,f.type[0]=="B"&&f.type[1]=="u"?"#38bdf8":"#fb7185",f.type))
+ if(on.ob&&a.order_block){const o=a.order_block;box(o.time,o.low,o.high,"#a78bfa",o.type,.22)}}
+
+function render(){
+ if(!data)return;const a=data.timeframes[tf];
+ series.setData(a.candles.map(c=>({time:c.time,open:c.open,high:c.high,low:c.low,close:c.close})));
+ lines.forEach(l=>series.removePriceLine(l));lines=[];
+ const pl=(price,color,title,style=2)=>lines.push(series.createPriceLine({price,color,lineWidth:1,lineStyle:style,axisLabelVisible:true,title}));
+ if(on.liq){pl(a.bsl,"#f472b6","BSL");pl(a.ssl,"#f472b6","SSL")}
+ if(on.struct){pl(a.swing_high,"#9ca3af","Swing H",1);pl(a.swing_low,"#9ca3af","Swing L",1)}
+ const s=data.signal;
+ if(s.signal!=="WAIT"&&tf==="5m"){pl(s.entry,"#60a5fa","Entry",0);pl(s.stop_loss,"#ef4444","SL",0);pl(s.target_1,"#22c55e","TP1",0);pl(s.target_2,"#22c55e","TP2",0)}
+ const m=[],t=a.last_time;
+ if(on.struct){
+  if(a.bos!=="No fresh BOS")m.push({time:t,position:a.bos[0]=="B"&&a.bos[1]=="u"?"belowBar":"aboveBar",color:"#e5e7eb",shape:"circle",text:a.bos.includes("Bull")?"BOS ↑":"BOS ↓"});
+  if(a.choch!=="No fresh CHoCH")m.push({time:t,position:a.choch.includes("Bull")?"belowBar":"aboveBar",color:"#fbbf24",shape:"circle",text:a.choch.includes("Bull")?"CHoCH ↑":"CHoCH ↓"});
+  if(a.sweep!=="None")m.push({time:t,position:a.sweep[0]=="S"?"belowBar":"aboveBar",color:"#f472b6",shape:"square",text:a.sweep})}
+ if(s.signal!=="WAIT"&&tf==="5m")m.push({time:t,position:s.signal=="BUY"?"belowBar":"aboveBar",color:s.signal=="BUY"?"#22c55e":"#ef4444",shape:s.signal=="BUY"?"arrowUp":"arrowDown",text:s.signal});
+ // markers must be sorted by time; same-time entries are allowed
+ series.setMarkers(m);
+ $("price").textContent=a.price.toLocaleString();$("upd").textContent="Updated "+new Date(a.updated_at).toLocaleTimeString();
+ $("sig").textContent=s.signal;$("sig").className=s.signal;
+ const rw=(k,v)=>`<div class="row"><span>${k}</span><span>${v}</span></div>`;
+ $("sigbody").innerHTML=(s.signal==="WAIT"?"":rw("Direction",s.direction)+rw("Entry zone",s.entry_low+" – "+s.entry_high)+rw("Stop loss",s.stop_loss)+rw("TP1 (2R)",s.target_1)+rw("TP2 (3R)",s.target_2))+`<div class="note">${s.reason}</div>`;
+ $("ttl").textContent="Structure · "+tf;
+ $("info").innerHTML=rw("Bias",a.bias)+rw("BOS",a.bos)+rw("CHoCH",a.choch)+rw("Liquidity sweep",a.sweep)+rw("BSL",a.bsl)+rw("SSL",a.ssl)+rw("Zone",a.dealing+" (mid "+a.midpoint+")")+
+  rw("Order block",a.order_block?`${a.order_block.type} ${a.order_block.low}–${a.order_block.high}`:"—")+rw("FVGs (recent)",a.fvgs.length)+
+  rw("OTE long",a.ote.bullish_low+" – "+a.ote.bullish_high)+rw("OTE short",a.ote.bearish_low+" – "+a.ote.bearish_high);
+ fit()}
+
+async function load(){
+ try{const r=await fetch("/api/analyze");if(r.redirected||r.status===401){location="/login";return}
+  const j=await r.json();if(!j.ok)throw new Error(j.error||"Analysis failed");
+  data=j;$("err").style.display="none";const first=!series._init;series._init=1;render();if(first)chart.timeScale().fitContent()}
+ catch(e){$("err").textContent="Error: "+e.message;$("err").style.display="block"}}
+$("tabs").onclick=e=>{if(!e.target.dataset.tf)return;tf=e.target.dataset.tf;[...$("tabs").children].forEach(b=>b.classList.toggle("on",b===e.target));render();chart.timeScale().fitContent()};
+$("refresh").onclick=load;
+$("tg").onclick=async()=>{const r=await fetch("/api/test-telegram",{method:"POST"});const j=await r.json().catch(()=>({message:"Failed"}));alert(j.message)};
+load();setInterval(load,30000);
+</script></body></html>
