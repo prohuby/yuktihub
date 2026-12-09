@@ -1,2 +1,20 @@
-# yuktihub
-BTC Buy Sell Signal
+# BTC SMC + ICT Analyzer (Binance)
+
+Read-only BTCUSDT market analysis using Binance USD-M Futures public klines (no API key, no order placement).
+
+## Included
+- Binance BTCUSDT candles on 5m, 15m and 1h
+- Calculations exclude the currently-forming candle
+- Rule-based BOS, CHoCH, FVG, order-block estimate, BSL/SSL sweeps, premium/discount and OTE bands
+- BUY / SELL / WAIT setup panel with estimated entry zone, stop loss and 2R/3R targets
+- Candlestick chart with BUY/SELL markers
+- Six-digit PIN gate and optional Telegram alerts
+
+## Railway variables
+Set `DASHBOARD_PIN` to your own six digits and `FLASK_SECRET` to a long random secret. For Telegram, set `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`. Never commit `.env` or expose Telegram token.
+
+## Deploy
+Upload all files to a GitHub repository, connect it to Railway, and deploy. Railway detects `requirements.txt` and `railway.json`.
+
+## Important
+The BUY/SELL labels mean the programmed checklist aligned on the last closed candles; they do not guarantee profitable trades. SMC/ICT concepts are subjective and these are transparent approximations. Entry, SL and targets are model estimates; check the chart and risk independently. This version uses Binance USD-M perpetual public klines for BTCUSDT (the TradingView-style perpetual market symbol is commonly shown as BTCUSDT.P). No trading or order execution is implemented. Test in paper trading before using live capital.
