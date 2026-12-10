@@ -18,3 +18,10 @@ Upload all files to a GitHub repository, connect it to Railway, and deploy. Rail
 
 ## Important
 The BUY/SELL labels mean the programmed checklist aligned on the last closed candles; they do not guarantee profitable trades. SMC/ICT concepts are subjective and these are transparent approximations. Entry, SL and targets are model estimates; check the chart and risk independently. This version uses Binance USD-M perpetual public klines for BTCUSDT (the TradingView-style perpetual market symbol is commonly shown as BTCUSDT.P). No trading or order execution is implemented. Test in paper trading before using live capital.
+
+## v2 changes
+- Timeframes 1m, 5m, 15m, 1h; each has its own candles, analysis and signal rules (the 1M scalp signal needs no other timeframe).
+- Live chart: browser WebSocket to Binance Futures kline streams with automatic reconnect (exponential backoff, stale-socket watchdog) and a REST fallback via `/api/candles`. Header shows LIVE / REST fallback / Reconnecting / OFFLINE and last update time.
+- Signals: BUY/SELL/WAIT with confidence 0-100, Entry/SL/TP1-3, R:R and the exact checks passed or failed. Issued signals are tracked against 1m candles; Telegram alerts go out for new signal, TP1/TP2/TP3 and SL (once each). If SL and a TP are in the same candle, SL is counted.
+- Telegram: `/api/test-telegram` and the Test button report Telegram's real error; token never appears in logs or responses. Set `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` in Railway variables.
+- Tests: `pip install pytest && pytest tests`.
