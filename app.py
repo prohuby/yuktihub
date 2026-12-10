@@ -101,9 +101,8 @@ class Engine:
         if not notify.configured():
             return
         for kind, rec in events:
-            ok, msg = notify.send(notify.fmt_signal(kind, rec, SYMBOL))
-            if not ok:
-                log.warning("Telegram alert %s not delivered: %s", kind, msg)
+            res = notify.send_all(notify.fmt_signal(kind, rec, SYMBOL), key=f"{rec['id']}:{kind}")
+            log.info("Telegram alert %s: %s", kind, {d: ("ok" if r[0] else "failed") for d, r in res.items()})
 
     def snapshot(self):
         if time.time() - self.refreshed > 3 * REFRESH_SECONDS:
@@ -179,8 +178,10 @@ def api_candles():
 
 @app.route("/api/test-telegram", methods=["POST"])
 def test_telegram():
-    ok, msg = notify.send(f"{SYMBOL} SMC + ICT Analyzer: Telegram test notification. Alerts for new signals, TP and SL are enabled.")
-    return jsonify({"ok": ok, "message": msg}), (200 if ok else (400 if not notify.configured() else 502))
+    res = notify.send_all(f"TEST MESSAGE - {SYMBOL} SMC + ICT Analyzer: Telegram delivery test. Alerts for new signals, TP and SL are enabled.")
+    ok = all(r[0] for r in res.values())
+    return jsonify({"ok": ok, "message": " | ".join(f"{d}: {r[1]}" for d, r in res.items()),
+                    "results": {d: {"ok": r[0], "message": r[1]} for d, r in res.items()}}), (200 if ok else (400 if not notify.configured() else 502))
 
 @app.route("/api/telegram-status")
 def telegram_status(): return jsonify(notify.status())

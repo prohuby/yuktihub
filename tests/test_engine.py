@@ -192,3 +192,12 @@ def test_telegram_message_formats():
     for w in ("BUY", "Entry", "Stop Loss", "TP1", "TP2", "TP3", "Risk/Reward", "Reasons", "Confidence"): assert w in t
     assert "STOP LOSS HIT" in notify.fmt_signal("SL", dict(ev[0][1], hits=[]), "BTCUSDT")
     assert "TP2 HIT" in notify.fmt_signal("TP2", ev[0][1], "BTCUSDT")
+
+def test_send_all_independent_and_deduped(tg_server, monkeypatch):
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "GOOD"); monkeypatch.setenv("TELEGRAM_CHAT_ID", "42")
+    monkeypatch.setenv("TELEGRAM_CHANNEL_ID", "yuktihub"); notify._sent_keys.clear()
+    r = notify.send_all("m", key="k1"); assert r["personal"][0] and r["channel"][0]
+    assert [b["chat_id"] for b in _H.sent] == ["42", "@yuktihub"]
+    notify.send_all("m", key="k1"); assert len(_H.sent) == 2          # no duplicates
+    monkeypatch.setenv("TELEGRAM_CHANNEL_ID", "")
+    r = notify.send_all("m"); assert r["personal"][0] and not r["channel"][0]
