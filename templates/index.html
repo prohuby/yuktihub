@@ -12,6 +12,13 @@ main{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:12px;padding:12p
 .card{background:#141923;border:1px solid #232b3b;border-radius:10px;padding:14px}
 #wrap{position:relative;height:540px}#chart{position:absolute;inset:0}
 #ov{position:absolute;inset:0;pointer-events:none;z-index:2}
+#fsbtn{position:absolute;top:8px;right:8px;z-index:5;padding:4px 9px}
+#fsbar{display:none}
+#cardchart.fs{position:fixed;inset:0;z-index:1000;border-radius:0;border:0;display:flex;flex-direction:column;padding:10px;background:#141923}
+#cardchart.fs #wrap{flex:1;height:auto;min-height:0}
+#cardchart.fs #fsbar{display:flex;gap:8px;align-items:center;margin-bottom:8px}
+#cardchart.fs #fsbar .tabs{display:flex;gap:6px}
+#cardchart.fs #fsbar .sp{flex:1}
 .legend{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:10px;font-size:12px;color:#9aa3b8}
 .legend label{cursor:pointer;display:flex;align-items:center;gap:5px}
 .sw{width:10px;height:10px;border-radius:2px;display:inline-block}
@@ -35,7 +42,8 @@ h2{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:#8b93a7;ma
 </header>
 <div id="err"></div>
 <main>
-<section class="card"><div id="wrap"><div id="chart"></div><canvas id="ov"></canvas></div>
+<section class="card" id="cardchart"><div id="fsbar"><div class="tabs" id="tabs2"><button data-tf="1m">1m</button><button data-tf="5m" class="on">5m</button><button data-tf="15m">15m</button><button data-tf="1h">1h</button></div><span class="sp"></span><button class="btn" id="fsexit">Exit Full Screen</button></div>
+<div id="wrap"><div id="chart"></div><canvas id="ov"></canvas><button class="btn" id="fsbtn" title="Full screen">⛶ Full Screen</button></div>
 <div class="legend" id="legend"></div></section>
 <aside class="stack">
 <div class="card"><h2 id="sigttl">Signal</h2><div id="sig" class="WAIT">…</div><div id="sigbody"></div></div>
@@ -173,10 +181,18 @@ async function load(){
   data=j;$("err").style.display="none";render()}
  catch(e){$("err").textContent="Error: "+e.message;$("err").style.display="block"}}
 async function selectTf(t){
- tf=t;[...$("tabs").children].forEach(b=>b.classList.toggle("on",b.dataset.tf===t));
+ tf=t;[...$("tabs").children,...$("tabs2").children].forEach(b=>b.classList.toggle("on",b.dataset.tf===t));
  try{if(!store[t])store[t]=[];await loadCandles(t)}catch(e){$("err").textContent="Candles: "+e.message;$("err").style.display="block"}
  render()}
-$("tabs").onclick=e=>{if(e.target.dataset.tf)selectTf(e.target.dataset.tf)};
+$("tabs").onclick=$("tabs2").onclick=e=>{if(e.target.dataset.tf)selectTf(e.target.dataset.tf)};
+(function(){const c=$("cardchart");
+ function set(on){c.classList.toggle("fs",on);$("fsbtn").style.display=on?"none":"";document.body.style.overflow=on?"hidden":"";fit();setTimeout(fit,50)}
+ function enter(){set(true);if(c.requestFullscreen)c.requestFullscreen().catch(()=>{})}
+ function exit(){set(false);if(document.fullscreenElement&&document.exitFullscreen)document.exitFullscreen().catch(()=>{})}
+ $("fsbtn").onclick=enter;$("fsexit").onclick=exit;
+ addEventListener("keydown",e=>{if(e.key==="Escape"&&c.classList.contains("fs"))exit()});
+ document.addEventListener("fullscreenchange",()=>{if(!document.fullscreenElement&&c.classList.contains("fs"))set(false)});
+})();
 $("refresh").onclick=async()=>{await loadCandles(tf).catch(()=>{});load()};
 $("tg").onclick=async()=>{const r=await fetch("/api/test-telegram",{method:"POST"});const j=await r.json().catch(()=>({message:"Failed"}));alert(j.message)};
 CFG.tfs.forEach(t=>store[t]=[]);
