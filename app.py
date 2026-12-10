@@ -1,7 +1,5 @@
 import os, re, time, threading, logging, secrets
-from datetime import datetime, timezone
 from flask import Flask, jsonify, render_template, request, session, redirect
-import requests
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -29,11 +27,10 @@ if _errs:
 app.secret_key = SECRET
 app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
                   SESSION_COOKIE_SECURE=os.getenv("SESSION_COOKIE_SECURE", "true").lower() == "true")
-import json
 from concurrent.futures import ThreadPoolExecutor
 import market, notify
 from analysis import analyze
-from signals import evaluate, Tracker, CFG
+from signals import evaluate, Tracker
 
 SYMBOL = market.SYMBOL
 TIMEFRAMES = market.TIMEFRAMES
