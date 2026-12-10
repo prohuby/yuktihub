@@ -23,12 +23,14 @@ h2{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:#8b93a7;ma
 #err{color:#f87171;padding:8px 16px;display:none}
 .note{font-size:12px;color:#8b93a7;margin-top:10px;line-height:1.5}
 .stack>*+*{margin-top:12px}
+.chk{font-size:12px;padding:2px 0;color:#9aa3b8}.chk.ok{color:#cfe9d8}.big{display:flex;align-items:baseline;gap:10px}.conf{font-size:13px;color:#9aa3b8}
+.log{font-size:12px;padding:4px 0;border-bottom:1px solid #1d2432;display:flex;justify-content:space-between}
 </style></head><body>
 <header>
 <h1>{{ symbol }} · SMC + ICT</h1>
-<div class="tabs" id="tabs"><button data-tf="5m" class="on">5m</button><button data-tf="15m">15m</button><button data-tf="1h">1h</button></div>
+<div class="tabs" id="tabs"><button data-tf="1m">1m</button><button data-tf="5m" class="on">5m</button><button data-tf="15m">15m</button><button data-tf="1h">1h</button></div>
 <span id="price" style="font-weight:600"></span><span class="sp"></span>
-<span id="upd" style="color:#8b93a7;font-size:12px"></span>
+<span id="conn" style="font-size:12px;font-weight:600"></span><span id="upd" style="color:#8b93a7;font-size:12px"></span>
 <button class="btn" id="tg">Test Telegram</button><button class="btn" id="refresh">Refresh</button><a class="btn" href="/logout" style="text-decoration:none">Logout</a>
 </header>
 <div id="err"></div>
@@ -36,15 +38,19 @@ h2{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:#8b93a7;ma
 <section class="card"><div id="wrap"><div id="chart"></div><canvas id="ov"></canvas></div>
 <div class="legend" id="legend"></div></section>
 <aside class="stack">
-<div class="card"><h2>Signal (1H + 15M + 5M)</h2><div id="sig" class="WAIT">…</div><div id="sigbody"></div></div>
+<div class="card"><h2 id="sigttl">Signal</h2><div id="sig" class="WAIT">…</div><div id="sigbody"></div></div>
 <div class="card"><h2 id="ttl">Structure</h2><div id="info"></div></div>
+<div class="card"><h2>Signal log</h2><div id="slog"><div class="note">No signals issued yet.</div></div></div>
 <div class="card note">Rule-based approximation of SMC/ICT concepts on closed candles only. Not financial advice; no orders are placed.</div>
 </aside></main>
 <script src="/static/lightweight-charts.js"></script>
 <script>
+const CFG={{ cfg|tojson }};
 const $=id=>document.getElementById(id);
 const LAYERS={fvg:["FVG","#38bdf8"],ob:["Order Block","#a78bfa"],pd:["Premium / Discount","#f59e0b"],ote:["OTE","#22c55e"],liq:["BSL / SSL","#f472b6"],struct:["BOS / CHoCH / Sweep","#e5e7eb"]};
 const on={};let data=null,tf="5m",lines=[];
+const store={};            // independent candle arrays per timeframe
+let cur=null;              // last candle drawn on the selected timeframe
 $("legend").innerHTML=Object.entries(LAYERS).map(([k,[n,c]])=>{on[k]=true;return `<label><input type="checkbox" data-k="${k}" checked><span class="sw" style="background:${c}"></span>${n}</label>`}).join("");
 $("legend").onchange=e=>{on[e.target.dataset.k]=e.target.checked;render()};
 
@@ -65,46 +71,119 @@ function box(t1,p1,p2,color,label,alpha=.14){
  ctx.strokeStyle=color+"aa";ctx.lineWidth=1;ctx.strokeRect(Math.max(0,x1)+.5,top+.5,W-Math.max(0,x1),h);
  if(label){ctx.fillStyle=color;ctx.font="11px system-ui";ctx.fillText(label,Math.max(4,x1)+4,top+11)}}
 function draw(){
- ctx.clearRect(0,0,cv.clientWidth,cv.clientHeight);if(!data)return;const a=data.timeframes[tf];
- if(on.pd){box(null,a.swing_high,a.midpoint,"#ef4444","Premium",.06);box(null,a.midpoint,a.swing_low,"#22c55e","Discount",.06)}
- if(on.ote){box(null,a.ote.bullish_low,a.ote.bullish_high,"#22c55e","OTE (long)",.12);box(null,a.ote.bearish_low,a.ote.bearish_high,"#ef4444","OTE (short)",.12)}
- if(on.fvg)a.fvgs.forEach(f=>box(f.time,f.low,f.high,f.type[0]=="B"&&f.type[1]=="u"?"#38bdf8":"#fb7185",f.type))
- if(on.ob&&a.order_block){const o=a.order_block;box(o.time,o.low,o.high,"#a78bfa",o.type,.22)}}
+ ctx.clearRect(0,0,cv.clientWidth,cv.clientHeight);if(!data)return;const a=data.timeframes[tf];if(!a)return;
+ if(on.pd&&a.range){box(null,a.range.high,a.range.eq,"#ef4444","Premium",.06);box(null,a.range.eq,a.range.low,"#22c55e","Discount",.06)}
+ if(on.ote&&a.ote)box(null,a.ote.low,a.ote.high,a.ote.direction=="long"?"#22c55e":"#ef4444","OTE ("+a.ote.direction+")",.12);
+ if(on.fvg)a.fvgs.forEach(f=>box(f.time,f.low,f.high,f.dir=="bull"?"#38bdf8":"#fb7185",f.type))
+ if(on.ob)a.order_blocks.forEach(o=>box(o.time,o.low,o.high,"#a78bfa",o.type+(o.confluence?" + FVG":""),.22))}
 
+const rw=(k,v)=>`<div class="row"><span>${k}</span><span>${v}</span></div>`;
+const f2=x=>x==null?"—":x;
 function render(){
  if(!data)return;const a=data.timeframes[tf];
- series.setData(a.candles.map(c=>({time:c.time,open:c.open,high:c.high,low:c.low,close:c.close})));
+ if(!a){$("info").innerHTML='<div class="note">Analysis unavailable for '+tf+': '+((data.errors||{})[tf]||"loading")+'</div>';return}
  lines.forEach(l=>series.removePriceLine(l));lines=[];
- const pl=(price,color,title,style=2)=>lines.push(series.createPriceLine({price,color,lineWidth:1,lineStyle:style,axisLabelVisible:true,title}));
- if(on.liq){pl(a.bsl,"#f472b6","BSL");pl(a.ssl,"#f472b6","SSL")}
- if(on.struct){pl(a.swing_high,"#9ca3af","Swing H",1);pl(a.swing_low,"#9ca3af","Swing L",1)}
- const s=data.signal;
- if(s.signal!=="WAIT"&&tf==="5m"){pl(s.entry,"#60a5fa","Entry",0);pl(s.stop_loss,"#ef4444","SL",0);pl(s.target_1,"#22c55e","TP1",0);pl(s.target_2,"#22c55e","TP2",0)}
- const m=[],t=a.last_time;
+ const pl=(price,color,title,style=2)=>{if(price!=null)lines.push(series.createPriceLine({price,color,lineWidth:1,lineStyle:style,axisLabelVisible:true,title}))};
+ if(on.liq){a.bsl_levels.slice(0,2).forEach((z,i)=>pl(z.price,"#f472b6","BSL"+(z.equal?" (EQH)":"")));a.ssl_levels.slice(0,2).forEach(z=>pl(z.price,"#f472b6","SSL"+(z.equal?" (EQL)":"")))}
+ const s=data.signals[tf]||{signal:"WAIT",reasons:[],checks:[],reason:"Loading"};
+ const act=(data.tracker.active||[]).find(r=>r.tf===tf);
+ const lv=act||(s.signal!=="WAIT"?s:null);
+ if(lv){pl(lv.entry,"#60a5fa","Entry",0);pl(lv.stop_loss,"#ef4444","SL",0);pl(lv.target_1,"#22c55e","TP1",0);pl(lv.target_2,"#22c55e","TP2",0);pl(lv.target_3,"#22c55e","TP3",0)}
+ const m=[];
  if(on.struct){
-  if(a.bos!=="No fresh BOS")m.push({time:t,position:a.bos[0]=="B"&&a.bos[1]=="u"?"belowBar":"aboveBar",color:"#e5e7eb",shape:"circle",text:a.bos.includes("Bull")?"BOS ↑":"BOS ↓"});
-  if(a.choch!=="No fresh CHoCH")m.push({time:t,position:a.choch.includes("Bull")?"belowBar":"aboveBar",color:"#fbbf24",shape:"circle",text:a.choch.includes("Bull")?"CHoCH ↑":"CHoCH ↓"});
-  if(a.sweep!=="None")m.push({time:t,position:a.sweep[0]=="S"?"belowBar":"aboveBar",color:"#f472b6",shape:"square",text:a.sweep})}
- if(s.signal!=="WAIT"&&tf==="5m")m.push({time:t,position:s.signal=="BUY"?"belowBar":"aboveBar",color:s.signal=="BUY"?"#22c55e":"#ef4444",shape:s.signal=="BUY"?"arrowUp":"arrowDown",text:s.signal});
- // markers must be sorted by time; same-time entries are allowed
- series.setMarkers(m);
- $("price").textContent=a.price.toLocaleString();$("upd").textContent="Updated "+new Date(a.updated_at).toLocaleTimeString();
+  a.events.forEach(e=>m.push({time:e.time,position:e.dir=="bull"?"belowBar":"aboveBar",color:e.kind=="CHoCH"?"#fbbf24":"#e5e7eb",shape:"circle",text:e.kind+(e.dir=="bull"?" ↑":" ↓")}));
+  a.sweeps.forEach(x=>m.push({time:x.time,position:x.type[0]=="S"?"belowBar":"aboveBar",color:"#f472b6",shape:"square",text:x.type}))}
+ const secs={"1m":60,"5m":300,"15m":900,"1h":3600}[tf];
+ (data.tracker.recent||[]).filter(r=>r.tf===tf).forEach(r=>{const t=Math.floor(r.created/secs)*secs;m.push({time:t,position:r.signal=="BUY"?"belowBar":"aboveBar",color:r.signal=="BUY"?"#22c55e":"#ef4444",shape:r.signal=="BUY"?"arrowUp":"arrowDown",text:r.signal+" "+r.status})});
+ const times=new Set((store[tf]||[]).map(c=>c.time));
+ m.sort((x,y)=>x.time-y.time);series.setMarkers(m.filter(x=>times.has(x.time)));
+ $("sigttl").textContent="Signal · "+tf.toUpperCase()+(tf==="1m"?" scalp (independent)":tf==="5m"?" (+15M +1H)":tf==="15m"?" (+1H)":"");
  $("sig").textContent=s.signal;$("sig").className=s.signal;
- const rw=(k,v)=>`<div class="row"><span>${k}</span><span>${v}</span></div>`;
- $("sigbody").innerHTML=(s.signal==="WAIT"?"":rw("Direction",s.direction)+rw("Entry zone",s.entry_low+" – "+s.entry_high)+rw("Stop loss",s.stop_loss)+rw("TP1 (2R)",s.target_1)+rw("TP2 (3R)",s.target_2))+`<div class="note">${s.reason}</div>`;
+ let body="";
+ if(s.signal!=="WAIT"){
+  body=`<div class="conf">Confidence ${s.confidence}/100 · ${s.confidence_label}</div>`+rw("Direction",s.direction)+rw("Entry",s.entry+" (zone "+s.entry_low+" – "+s.entry_high+")")+rw("Stop loss",s.stop_loss)+
+   rw("TP1",s.target_1)+rw("TP2",s.target_2)+rw("TP3",s.target_3)+rw("Risk / Reward",s.rr_text)+
+   `<div class="note"><b>Why:</b></div>`+s.reasons.map(x=>`<div class="chk ok">✔ ${x}</div>`).join("");
+  if(act)body+=rw("Status",act.status)}
+ else body=`<div class="note">${s.reason}</div>`+(s.confidence?`<div class="conf">Partial score ${s.confidence}/100 (no signal)</div>`:"")+s.checks.map(c=>`<div class="chk ${c.ok?"ok":""}">${c.ok?"✔":"✘"} ${c.label}${c.detail?" — "+c.detail:""}</div>`).join("");
+ $("sigbody").innerHTML=body;
  $("ttl").textContent="Structure · "+tf;
- $("info").innerHTML=rw("Bias",a.bias)+rw("BOS",a.bos)+rw("CHoCH",a.choch)+rw("Liquidity sweep",a.sweep)+rw("BSL",a.bsl)+rw("SSL",a.ssl)+rw("Zone",a.dealing+" (mid "+a.midpoint+")")+
-  rw("Order block",a.order_block?`${a.order_block.type} ${a.order_block.low}–${a.order_block.high}`:"—")+rw("FVGs (recent)",a.fvgs.length)+
-  rw("OTE long",a.ote.bullish_low+" – "+a.ote.bullish_high)+rw("OTE short",a.ote.bearish_low+" – "+a.ote.bearish_high);
- fit()}
+ $("info").innerHTML=rw("Bias",a.bias)+rw("BOS",a.bos)+rw("CHoCH",a.choch)+rw("Liquidity sweep",a.sweep)+rw("BSL (above)",f2(a.bsl)+(a.bsl_levels[0]&&a.bsl_levels[0].equal?" EQH":""))+rw("SSL (below)",f2(a.ssl)+(a.ssl_levels[0]&&a.ssl_levels[0].equal?" EQL":""))+
+  rw("Zone",a.dealing+(a.midpoint?" (EQ "+a.midpoint+")":""))+
+  rw("Order blocks",a.order_blocks.length?a.order_blocks.map(o=>`${o.type} ${o.low}–${o.high}`).join("<br>"):"—")+rw("Open FVGs",a.fvgs.length)+
+  rw("OTE "+(a.ote?a.ote.direction:""),a.ote?a.ote.low+" – "+a.ote.high:"—")+rw("ATR",a.atr);
+ const lg=data.tracker.recent||[];
+ $("slog").innerHTML=lg.length?lg.map(r=>`<div class="log"><span class="${r.signal}">${r.tf} ${r.signal} @ ${r.entry}</span><span>${r.status}</span></div>`).join(""):'<div class="note">No signals issued yet.</div>';
+ draw()}
 
+/* ---------- candles + live feed ---------- */
+function setPrice(p){$("price").textContent=p.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})}
+function applyCandle(t,c,fromWS){
+ const arr=store[t];if(!arr)return;
+ const last=arr[arr.length-1];
+ if(last&&c.time<last.time)return;
+ if(last&&last.time===c.time)arr[arr.length-1]=c;else arr.push(c);
+ if(arr.length>1000)arr.shift();
+ if(t===tf){series.update({time:c.time,open:c.open,high:c.high,low:c.low,close:c.close});setPrice(c.close);draw()}}
+async function loadCandles(t){
+ const r=await fetch("/api/candles?tf="+t+"&limit=500");if(r.redirected||r.status===401){location="/login";return false}
+ const j=await r.json();if(!j.ok)throw new Error(j.error);
+ store[t]=j.candles;src=j.source;if(t===tf){series.setData(store[t].map(({time,open,high,low,close})=>({time,open,high,low,close})));const n=store[t].length;chart.timeScale().setVisibleLogicalRange({from:n-120,to:n+8});setPrice(store[t][n-1].close)}
+ return true}
+let src="futures",lastTick=0,mode="connecting",ws=null,wsTry=0,wsTimer=null,restTimer=null,wsEverOpen=false;
+function setMode(m){mode=m;showConn()}
+function showConn(){
+ const el=$("conn"),age=lastTick?Math.max(0,Math.round((Date.now()-lastTick)/1000)):null;
+ const fb=src!=="futures"?" · SPOT FALLBACK (not Futures)":"";
+ const map={live:["#22c55e","● LIVE · WebSocket"],rest:["#eab308","● REST fallback (polling)"],connecting:["#9aa3b8","● Connecting…"],reconnecting:["#f59e0b","● Reconnecting #"+wsTry+" (REST fallback)"],offline:["#ef4444","● OFFLINE"]};
+ const [c,t]=map[mode];el.style.color=c;el.textContent=t+fb;
+ $("upd").textContent=lastTick?"Last update "+new Date(lastTick).toLocaleTimeString()+" ("+age+"s ago)":"No data yet"}
+setInterval(showConn,1000);
+function connectWS(){
+ clearTimeout(wsTimer);
+ try{ws=new WebSocket(CFG.ws)}catch(e){return scheduleWS()}
+ let opened=false,watch=null;
+ const kill=()=>{clearInterval(watch)};
+ ws.onopen=()=>{opened=true;wsEverOpen=true;lastMsg=Date.now()};
+ let lastMsg=Date.now();
+ watch=setInterval(()=>{if(Date.now()-lastMsg>10000){try{ws.close()}catch(e){}}},2000);   // stale socket watchdog
+ ws.onmessage=ev=>{lastMsg=Date.now();let m;try{m=JSON.parse(ev.data)}catch(e){return}
+  const k=m.data&&m.data.k;if(!k)return;
+  const t=k.i;if(!store[t])return;
+  const c={time:Math.floor(k.t/1000),open:+k.o,high:+k.h,low:+k.l,close:+k.c,closed:!!k.x};
+  src="futures";lastTick=m.data.E||Date.now();wsTry=0;applyCandle(t,c,true);
+  if(mode!=="live"){setMode("live");stopRest()}
+  if(k.x)setTimeout(load,1500)};          // candle closed -> refresh analysis/signals
+ ws.onclose=()=>{kill();if(mode==="live"||mode==="connecting")setMode(wsTry?"reconnecting":"connecting");scheduleWS();startRest()};
+ ws.onerror=()=>{try{ws.close()}catch(e){}}}
+function scheduleWS(){wsTry++;showConn();const d=Math.min(30000,1000*Math.pow(2,Math.min(wsTry,5)));wsTimer=setTimeout(connectWS,d)}
+function startRest(){if(restTimer)return;if(mode==="live")return;setMode(wsTry>0?"reconnecting":"rest");restPoll();restTimer=setInterval(restPoll,3000)}
+function stopRest(){clearInterval(restTimer);restTimer=null}
+async function restPoll(){
+ try{const r=await fetch("/api/candles?tf="+tf+"&limit=3");if(r.redirected||r.status===401){location="/login";return}
+  const j=await r.json();if(!j.ok)throw new Error(j.error);src=j.source;
+  j.candles.forEach(c=>applyCandle(tf,c));lastTick=j.server_time*1000;
+  if(mode==="live")return;if(wsTry===0)setMode("rest")}
+ catch(e){if(mode!=="live")setMode("offline")}}
+
+/* ---------- analysis ---------- */
 async function load(){
  try{const r=await fetch("/api/analyze");if(r.redirected||r.status===401){location="/login";return}
   const j=await r.json();if(!j.ok)throw new Error(j.error||"Analysis failed");
-  data=j;$("err").style.display="none";const first=!series._init;series._init=1;render();if(first)chart.timeScale().fitContent()}
+  data=j;$("err").style.display="none";render()}
  catch(e){$("err").textContent="Error: "+e.message;$("err").style.display="block"}}
-$("tabs").onclick=e=>{if(!e.target.dataset.tf)return;tf=e.target.dataset.tf;[...$("tabs").children].forEach(b=>b.classList.toggle("on",b===e.target));render();chart.timeScale().fitContent()};
-$("refresh").onclick=load;
+async function selectTf(t){
+ tf=t;[...$("tabs").children].forEach(b=>b.classList.toggle("on",b.dataset.tf===t));
+ try{if(!store[t])store[t]=[];await loadCandles(t)}catch(e){$("err").textContent="Candles: "+e.message;$("err").style.display="block"}
+ render()}
+$("tabs").onclick=e=>{if(e.target.dataset.tf)selectTf(e.target.dataset.tf)};
+$("refresh").onclick=async()=>{await loadCandles(tf).catch(()=>{});load()};
 $("tg").onclick=async()=>{const r=await fetch("/api/test-telegram",{method:"POST"});const j=await r.json().catch(()=>({message:"Failed"}));alert(j.message)};
-load();setInterval(load,30000);
+CFG.tfs.forEach(t=>store[t]=[]);
+fit();
+(async()=>{await selectTf(tf);load();connectWS();
+ // other timeframes load lazily, but keep their data current once WS starts: load them in the background
+ for(const t of CFG.tfs)if(t!==tf)loadCandles(t).catch(()=>{});
+ setTimeout(()=>{if(mode==="connecting"||mode==="reconnecting"||mode==="rest")startRest()},4000)})();
+setInterval(load,CFG.refresh*1000);
 </script></body></html>
