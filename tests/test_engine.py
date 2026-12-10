@@ -161,7 +161,7 @@ class _H(http.server.BaseHTTPRequestHandler):
     sent = []
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        ok = "/botGOOD/" in self.path
+        ok = "/botGOOD/" in self.path and body.get("chat_id") != "@blocked"
         if ok: _H.sent.append(body)
         code = 200 if ok else 401
         self.send_response(code); self.end_headers()
@@ -192,3 +192,46 @@ def test_telegram_message_formats():
     for w in ("BUY", "Entry", "Stop Loss", "TP1", "TP2", "TP3", "Risk/Reward", "Reasons", "Confidence"): assert w in t
     assert "STOP LOSS HIT" in notify.fmt_signal("SL", dict(ev[0][1], hits=[]), "BTCUSDT")
     assert "TP2 HIT" in notify.fmt_signal("TP2", ev[0][1], "BTCUSDT")
+
+
+# ---- Dual destination (personal chat + public channel) ----
+def _two_dest(monkeypatch, channel="@yuktihub"):
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "GOOD"); monkeypatch.setenv("TELEGRAM_CHAT_ID", "42")
+    monkeypatch.setenv("TELEGRAM_CHANNEL_ID", channel)
+    notify._delivered.clear(); notify._pending.clear()
+
+def _rec():
+    an = {"5m": fake_analysis(), "15m": htf("BULLISH"), "1h": htf("BULLISH")}
+    s = evaluate("5m", an["5m"], an, 100.4)
+    return Tracker(None).process({"5m": s}, [], now=10_000)[0][1]
+
+def test_broadcast_same_message_to_both_and_dedupes(tg_server, monkeypatch):
+    _two_dest(monkeypatch)
+    rec = _rec(); txt = notify.fmt_signal_html("NEW", rec, "BTCUSDT")
+    assert notify.broadcast("NEW:x", txt) == {"personal": True, "channel": True}
+    assert notify.broadcast("NEW:x", txt) == {"personal": True, "channel": True}   # duplicate: nothing re-sent
+    assert [m["chat_id"] for m in _H.sent] == ["42", "@yuktihub"]
+    assert _H.sent[0]["text"] == _H.sent[1]["text"] and all(m["parse_mode"] == "HTML" for m in _H.sent)
+
+def test_one_destination_failing_does_not_block_other_and_retries(tg_server, monkeypatch):
+    _two_dest(monkeypatch, channel="@blocked")
+    out = notify.broadcast("NEW:y", "hi")
+    assert out == {"personal": True, "channel": False} and [m["chat_id"] for m in _H.sent] == ["42"]
+    assert ("channel", "NEW:y") in notify._pending
+    monkeypatch.setenv("TELEGRAM_CHANNEL_ID", "@yuktihub"); notify.retry_pending()   # channel fixed -> delivered once
+    assert [m["chat_id"] for m in _H.sent] == ["42", "@yuktihub"] and not notify._pending
+    notify.retry_pending(); assert len(_H.sent) == 2
+
+def test_channel_only_and_personal_only(tg_server, monkeypatch):
+    _two_dest(monkeypatch); monkeypatch.delenv("TELEGRAM_CHAT_ID")
+    assert notify.configured() and list(notify.send_all("x")) == ["channel"]
+    _two_dest(monkeypatch, channel=""); assert list(notify.send_all("x")) == ["personal"]
+
+def test_html_is_escaped_and_token_not_leaked(tg_server, monkeypatch, caplog):
+    _two_dest(monkeypatch); monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "BAD")
+    rec = dict(_rec(), reasons=["<script>x</script> & y"])
+    t = notify.fmt_signal_html("NEW", rec, "BTCUSDT")
+    assert "<script>" not in t and "&lt;script&gt;" in t and "\n" in t and "\\n" not in t
+    with caplog.at_level("INFO"): notify.broadcast("NEW:z", t)
+    assert "BAD" not in caplog.text and "BAD" not in json.dumps(notify.status())
+    assert "personal=FAILED" in caplog.text and "channel=FAILED" in caplog.text
